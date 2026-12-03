@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from mitmproxy.net import encoding
+
 from hastavex.core.models import Headers
 
 
@@ -54,6 +56,55 @@ def _split(raw: str) -> tuple[str, Headers, bytes]:
             raise ValueError(f"Invalid header on line {number}: {line!r}")
         headers.append((name, value.strip()))
     return start_line, headers, body.encode("utf-8")
+
+
+def _dechunk(body: bytes) -> bytes:
+    out, pos = bytearray(), 0
+    while True:
+        line_end = body.find(b"\r\n", pos)
+        if line_end == -1:
+            raise ValueError("Truncated chunked body")
+        size = int(body[pos:line_end].split(b";", 1)[0].strip() or b"0", 16)
+        if size == 0:
+            return bytes(out)
+        start = line_end + 2
+        out += body[start : start + size]
+        pos = start + size + 2
+
+
+def split_raw_bytes(raw: bytes) -> tuple[str, Headers, bytes, bytes]:
+    """Split a raw HTTP message from the wire.
+
+    Returns the start line, headers, the body as stored (de-chunked) and the body with any
+    Content-Encoding removed.
+    """
+    crlf, lf = raw.find(b"\r\n\r\n"), raw.find(b"\n\n")
+    if crlf != -1 and (lf == -1 or crlf < lf):
+        head, body = raw[:crlf], raw[crlf + 4 :]
+    elif lf != -1:
+        head, body = raw[:lf], raw[lf + 2 :]
+    else:
+        head, body = raw, b""
+    lines = head.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    headers: Headers = []
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if sep and name.strip():
+            headers.append((name.strip(), value.strip()))
+
+    header_map = {k.lower(): v for k, v in headers}
+    if "chunked" in header_map.get("transfer-encoding", "").lower():
+        try:
+            body = _dechunk(body)
+        except ValueError:
+            pass
+    content = body
+    if ce := header_map.get("content-encoding"):
+        try:
+            content = encoding.decode(body, ce)
+        except ValueError:
+            pass
+    return lines[0].strip(), headers, body, content
 
 
 @dataclass(slots=True)

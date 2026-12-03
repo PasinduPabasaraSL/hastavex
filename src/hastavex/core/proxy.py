@@ -70,11 +70,15 @@ def _convert_response(resp: http.Response) -> HttpResponseData:
 
 
 def _snapshot(flow: http.HTTPFlow) -> FlowRecord:
-    """Copy a live mitmproxy flow into a standalone record that is safe to hand to other threads."""
+    return snapshot_flow(flow, flow.metadata[_SEQ_KEY])
+
+
+def snapshot_flow(flow: http.HTTPFlow, seq: int) -> FlowRecord:
+    """Copy a mitmproxy flow into a standalone record that is safe to hand to other threads."""
     peer = flow.client_conn.peername
     record = FlowRecord(
         id=flow.id,
-        seq=flow.metadata[_SEQ_KEY],
+        seq=seq,
         client=f"{peer[0]}:{peer[1]}" if peer else "",
         timestamp_start=flow.request.timestamp_start,
         request=_convert_request(flow.request),
@@ -158,7 +162,10 @@ class _CaptureAddon:
 
     def _maybe_intercept(self, flow: http.HTTPFlow, phase: Phase) -> None:
         req = flow.request
-        if not self._get_settings().should_intercept(phase, req.method, req.pretty_host, req.path):
+        settings = self._get_settings()
+        if not settings.should_intercept(
+            phase, req.method, req.scheme, req.pretty_host, req.port, req.path
+        ):
             return
         flow.intercept()
         self.pending[flow.id] = flow

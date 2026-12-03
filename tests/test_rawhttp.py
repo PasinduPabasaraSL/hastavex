@@ -56,10 +56,14 @@ def test_intercept_rules():
     rules = InterceptSettings(
         requests=True, host_regex=r"example\.com$", methods=frozenset({"POST"})
     )
-    assert rules.should_intercept("request", "POST", "api.example.com", "/login")
-    assert not rules.should_intercept("request", "GET", "api.example.com", "/login")
-    assert not rules.should_intercept("request", "POST", "example.org", "/login")
-    assert not rules.should_intercept("response", "POST", "api.example.com", "/login")
-    assert not rules.should_intercept("request", "POST", "example.com", "/app.js?v=3")
+
+    def check(phase, method, host, path):
+        return rules.should_intercept(phase, method, "https", host, 443, path)
+
+    assert check("request", "POST", "api.example.com", "/login")
+    assert not check("request", "GET", "api.example.com", "/login")
+    assert not check("request", "POST", "example.org", "/login")
+    assert not check("response", "POST", "api.example.com", "/login")
+    assert not check("request", "POST", "example.com", "/app.js?v=3")
     assert validate_regex("([") is not None
     assert validate_regex(r"\.test$") is None

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
-from hastavex.core.models import FlowRecord
+from hastavex.core.models import FlowRecord, path_extension
+from hastavex.core.scope import Scope
 
 Phase = Literal["request", "response"]
 
@@ -33,12 +34,6 @@ def validate_regex(pattern: str) -> str | None:
     return None
 
 
-def _extension(path: str) -> str:
-    last_segment = path.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
-    _, dot, ext = last_segment.rpartition(".")
-    return ext.lower() if dot else ""
-
-
 @dataclass(frozen=True, slots=True)
 class InterceptSettings:
     """Immutable so the GUI can swap in a new instance while the proxy thread reads the old one."""
@@ -48,23 +43,43 @@ class InterceptSettings:
     host_regex: str = ""
     methods: frozenset[str] = frozenset()
     skip_extensions: frozenset[str] = field(default=STATIC_EXTENSIONS)
+    scope: Scope | None = None
+    """When set, only in-scope messages are intercepted."""
 
     @property
     def enabled(self) -> bool:
         return self.requests or self.responses
 
-    def matches(self, method: str, host: str, path: str) -> bool:
+    def matches(self, method: str, scheme: str, host: str, port: int, path: str) -> bool:
         if self.methods and method.upper() not in self.methods:
             return False
-        if self.skip_extensions and _extension(path) in self.skip_extensions:
+        if self.skip_extensions and path_extension(path) in self.skip_extensions:
             return False
         if self.host_regex and not _compile(self.host_regex).search(host):
             return False
-        return True
+        return self.scope is None or self.scope.contains(scheme, host, port, path)
 
-    def should_intercept(self, phase: Phase, method: str, host: str, path: str) -> bool:
+    def should_intercept(
+        self, phase: Phase, method: str, scheme: str, host: str, port: int, path: str
+    ) -> bool:
         enabled = self.requests if phase == "request" else self.responses
-        return enabled and self.matches(method, host, path)
+        return enabled and self.matches(method, scheme, host, port, path)
+
+    def rules_dict(self) -> dict[str, Any]:
+        """The persistent part of the settings (on/off switches are deliberately not saved)."""
+        return {
+            "host_regex": self.host_regex,
+            "methods": sorted(self.methods),
+            "skip_extensions": sorted(self.skip_extensions),
+        }
+
+    def with_rules(self, data: dict[str, Any]) -> InterceptSettings:
+        return replace(
+            self,
+            host_regex=data.get("host_regex", ""),
+            methods=frozenset(data.get("methods", ())),
+            skip_extensions=frozenset(data.get("skip_extensions", STATIC_EXTENSIONS)),
+        )
 
 
 @dataclass(slots=True)

@@ -13,6 +13,23 @@ def _header(headers: Headers, name: str) -> str | None:
     return None
 
 
+def build_url(scheme: str, host: str, port: int, path: str) -> str:
+    default_port = {"http": 80, "https": 443}.get(scheme)
+    netloc = host if port == default_port else f"{host}:{port}"
+    return f"{scheme}://{netloc}{path}"
+
+
+def path_extension(path: str) -> str:
+    """Lower-case file extension of a URL path, ignoring query string and fragment."""
+    last_segment = path.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+    _, dot, ext = last_segment.rpartition(".")
+    return ext.lower() if dot else ""
+
+
+def mime_of(headers: Headers) -> str:
+    return (_header(headers, "content-type") or "").split(";", 1)[0].strip().lower()
+
+
 def _head_bytes(start_line: str, headers: Headers) -> bytes:
     lines = [start_line, *(f"{k}: {v}" for k, v in headers)]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8", "surrogateescape")
@@ -34,9 +51,7 @@ class HttpRequestData:
 
     @property
     def url(self) -> str:
-        default_port = {"http": 80, "https": 443}.get(self.scheme)
-        netloc = self.host if self.port == default_port else f"{self.host}:{self.port}"
-        return f"{self.scheme}://{netloc}{self.path}"
+        return build_url(self.scheme, self.host, self.port, self.path)
 
     def header(self, name: str) -> str | None:
         return _header(self.headers, name)
@@ -59,8 +74,7 @@ class HttpResponseData:
 
     @property
     def mime_type(self) -> str:
-        value = self.header("content-type") or ""
-        return value.split(";", 1)[0].strip().lower()
+        return mime_of(self.headers)
 
     def raw_head(self) -> bytes:
         start = f"{self.http_version} {self.status_code} {self.reason}".rstrip()
@@ -78,6 +92,38 @@ class FlowRecord:
     timestamp_end: float | None = None
     error: str | None = None
     tags: set[str] = field(default_factory=set)
+
+    @property
+    def duration_ms(self) -> int | None:
+        if self.timestamp_end is None:
+            return None
+        return int((self.timestamp_end - self.timestamp_start) * 1000)
+
+
+@dataclass(frozen=True, slots=True)
+class FlowSummary:
+    """The columns shown in history lists; bodies stay in the project database."""
+
+    id: str
+    seq: int
+    timestamp_start: float
+    timestamp_end: float | None
+    method: str
+    scheme: str
+    host: str
+    port: int
+    path: str
+    status: int | None
+    length: int | None
+    mime: str
+    error: str | None
+    tags: frozenset[str] = frozenset()
+    highlight: str | None = None
+    comment: str = ""
+
+    @property
+    def url(self) -> str:
+        return build_url(self.scheme, self.host, self.port, self.path)
 
     @property
     def duration_ms(self) -> int | None:

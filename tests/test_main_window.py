@@ -1,19 +1,15 @@
 from hastavex.ui.history_model import Column
-from hastavex.ui.main_window import TOOL_TABS, MainWindow
+from hastavex.ui.main_window import TOOL_TABS
 from tests.factories import make_record, make_response
 
 
-def test_main_window_has_tool_tabs(qtbot):
-    window = MainWindow(autostart_proxy=False)
-    qtbot.addWidget(window)
-
+def test_main_window_has_tool_tabs(window):
     titles = [window.tabs.tabText(i) for i in range(window.tabs.count())]
     assert titles == list(TOOL_TABS)
+    assert window.windowTitle().startswith("Temporary project - Hastavex")
 
 
-def test_history_updates_row_when_response_arrives(qtbot):
-    window = MainWindow(autostart_proxy=False)
-    qtbot.addWidget(window)
+def test_history_updates_row_when_response_arrives(window):
     tab = window.proxy_tab
     history = tab.history_view
 
@@ -22,6 +18,7 @@ def test_history_updates_row_when_response_arrives(qtbot):
 
     model = history.filtered
     assert model.rowCount() == 1
+    assert model.index(0, Column.SEQ).data() == "1"
     assert model.index(0, Column.STATUS).data() == "200"
     assert model.index(0, Column.MIME).data() == "text/html"
     assert model.index(0, Column.TIME).data() == "250"

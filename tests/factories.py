@@ -17,15 +17,17 @@ def make_record(
     path: str = "/login",
     response: HttpResponseData | None = None,
     tags: set[str] | None = None,
+    host: str = "example.com",
+    scheme: str = "https",
 ) -> FlowRecord:
     request = HttpRequestData(
         method="GET",
-        scheme="https",
-        host="example.com",
-        port=443,
+        scheme=scheme,
+        host=host,
+        port=443 if scheme == "https" else 80,
         path=path,
         http_version="HTTP/1.1",
-        headers=[("Host", "example.com")],
+        headers=[("Host", host)],
         body=b"",
         content=b"",
     )

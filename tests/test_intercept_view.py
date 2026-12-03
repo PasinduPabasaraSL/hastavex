@@ -3,7 +3,6 @@ from PySide6.QtWidgets import QMessageBox
 
 from hastavex.core.intercept import InterceptedMessage
 from hastavex.ui.intercept_view import InterceptView
-from hastavex.ui.main_window import MainWindow
 from tests.factories import make_record, make_response
 
 
@@ -111,9 +110,7 @@ def test_forward_all_keeps_current_edit(view):
     assert widget.pending_count == 0
 
 
-def test_proxy_tab_wires_settings_and_queue(qtbot, monkeypatch):
-    window = MainWindow(autostart_proxy=False)
-    qtbot.addWidget(window)
+def test_proxy_tab_wires_settings_and_queue(window, monkeypatch):
     tab = window.proxy_tab
     forwarded: list[str] = []
     monkeypatch.setattr(
@@ -138,9 +135,7 @@ def test_proxy_tab_wires_settings_and_queue(qtbot, monkeypatch):
     assert tab.intercept_view.pending_count == 0
 
 
-def test_options_apply_rules(qtbot):
-    window = MainWindow(autostart_proxy=False)
-    qtbot.addWidget(window)
+def test_options_apply_rules(window):
     tab = window.proxy_tab
     options = tab.options_view
 

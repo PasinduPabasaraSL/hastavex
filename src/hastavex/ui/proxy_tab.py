@@ -19,10 +19,15 @@ from PySide6.QtWidgets import (
 from hastavex.core.certs import DEFAULT_CONFDIR, ensure_ca
 from hastavex.core.intercept import InterceptedMessage
 from hastavex.core.proxy import ProxyService
+from hastavex.core.scope import Scope
+from hastavex.ui.history_model import HistoryModel
 from hastavex.ui.history_view import HistoryView
-from hastavex.ui.intercept_options import InterceptOptionsView
+from hastavex.ui.intercept_options import InterceptOptionsView, default_rules
 from hastavex.ui.intercept_view import InterceptView
 from hastavex.ui.proxy_bridge import QtProxyBridge
+from hastavex.ui.session import Session
+
+INTERCEPT_RULES_SETTING = "intercept_rules"
 
 CA_INSTRUCTIONS = """\
 <p>CA certificate saved to:<br><code>{path}</code></p>
@@ -40,9 +45,18 @@ class ProxyTab(QWidget):
     status_changed = Signal(str)
     attention_requested = Signal()
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 8080, parent=None) -> None:
+    def __init__(
+        self,
+        session: Session,
+        history_model: HistoryModel,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
+        self.session = session
         self.confdir: Path = DEFAULT_CONFDIR
+        self._in_scope_only = False
         self.bridge = QtProxyBridge(self)
         self.service = ProxyService(self.bridge, host=host, port=port, confdir=self.confdir)
 
@@ -58,7 +72,7 @@ class ProxyTab(QWidget):
         toolbar.addWidget(self.ca_button)
 
         self.intercept_view = InterceptView(self.service)
-        self.history_view = HistoryView()
+        self.history_view = HistoryView(session, history_model)
         self.options_view = InterceptOptionsView()
         self.inner_tabs = QTabWidget()
         self.inner_tabs.addTab(self.intercept_view, "Intercept")
@@ -72,7 +86,7 @@ class ProxyTab(QWidget):
 
         self.bridge.started.connect(self._on_started)
         self.bridge.stopped.connect(self._on_stopped)
-        self.bridge.flow_updated.connect(self.history_view.upsert)
+        self.bridge.flow_updated.connect(session.record_flow)
         self.bridge.intercepted.connect(self._on_intercepted)
         self.toggle_button.clicked.connect(self._toggle_proxy)
         self.ca_button.clicked.connect(self.export_ca_certificate)
@@ -80,6 +94,9 @@ class ProxyTab(QWidget):
         self.intercept_view.responses_toggled.connect(self._on_responses_toggled)
         self.intercept_view.queue_changed.connect(self._on_queue_changed)
         self.options_view.rules_changed.connect(self._on_rules_changed)
+        session.scope_changed.connect(self._on_scope_changed)
+        session.project_changed.connect(self._load_project_rules)
+        self._load_project_rules()
 
     def start_proxy(self) -> None:
         if self.service.is_running:
@@ -140,8 +157,24 @@ class ProxyTab(QWidget):
         if not on:
             self.intercept_view.release_phase("response")
 
-    def _on_rules_changed(self, host_regex: str, methods: frozenset, extensions: frozenset) -> None:
-        self._update_settings(host_regex=host_regex, methods=methods, skip_extensions=extensions)
+    def _apply_rules(self, rules: dict) -> None:
+        self._in_scope_only = rules.get("in_scope_only", False)
+        settings = self.service.intercept_settings.with_rules(rules)
+        scope = self.session.scope if self._in_scope_only else None
+        self.service.set_intercept_settings(replace(settings, scope=scope))
+
+    def _on_rules_changed(self, rules: dict) -> None:
+        self._apply_rules(rules)
+        self.session.set_setting(INTERCEPT_RULES_SETTING, rules)
+
+    def _load_project_rules(self) -> None:
+        rules = default_rules() | self.session.get_setting(INTERCEPT_RULES_SETTING, {})
+        self.options_view.load(rules)
+        self._apply_rules(rules)
+
+    def _on_scope_changed(self, scope: Scope) -> None:
+        if self._in_scope_only:
+            self._update_settings(scope=scope)
 
     def _on_intercepted(self, message: InterceptedMessage) -> None:
         settings = self.service.intercept_settings
