@@ -20,6 +20,7 @@ from hastavex.ui.comparer_tab import ComparerTab
 from hastavex.ui.decoder_tab import DecoderTab
 from hastavex.ui.history_model import HistoryModel
 from hastavex.ui.hub import hub
+from hastavex.ui.intruder_tab import IntruderTab
 from hastavex.ui.proxy_tab import ProxyTab
 from hastavex.ui.repeater_tab import RepeaterTab
 from hastavex.ui.session import Session
@@ -63,6 +64,7 @@ class MainWindow(QMainWindow):
         self.target_tab = TargetTab(self.session, self.history_model)
         self.proxy_tab = ProxyTab(self.session, self.history_model)
         self.repeater_tab = RepeaterTab(self.session)
+        self.intruder_tab = IntruderTab(self.session)
         self.decoder_tab = DecoderTab()
         self.comparer_tab = ComparerTab()
         hub().send_to_decoder.connect(self.send_to_decoder)
@@ -74,12 +76,15 @@ class MainWindow(QMainWindow):
         self.session.project_changed.connect(self._update_title)
         for view in (self.proxy_tab.history_view, self.target_tab.site_map.flows):
             view.send_to_repeater.connect(self.send_to_repeater)
+            view.send_to_intruder.connect(self.send_to_intruder)
         self.proxy_tab.intercept_view.send_to_repeater.connect(self.send_to_repeater)
+        self.proxy_tab.intercept_view.send_to_intruder.connect(self.send_to_intruder)
 
         built = {
             "Target": self.target_tab,
             "Proxy": self.proxy_tab,
             "Repeater": self.repeater_tab,
+            "Intruder": self.intruder_tab,
             "Decoder": self.decoder_tab,
             "Comparer": self.comparer_tab,
         }
@@ -245,6 +250,13 @@ class MainWindow(QMainWindow):
             f"Sent {record.request.method} {record.request.url} to Repeater tab {name}", 5000
         )
 
+    def send_to_intruder(self, record: FlowRecord) -> None:
+        self.intruder_tab.load_record(record)
+        self.tabs.setCurrentWidget(self.intruder_tab)
+        self.statusBar().showMessage(
+            f"Sent {record.request.method} {record.request.url} to Intruder", 5000
+        )
+
     def send_to_decoder(self, data: bytes) -> None:
         self.decoder_tab.receive(data)
         self.tabs.setCurrentWidget(self.decoder_tab)
@@ -276,5 +288,6 @@ class MainWindow(QMainWindow):
             hub().send_to_comparer.disconnect(self.send_to_comparer)
         self.proxy_tab.shutdown()
         self.repeater_tab.shutdown()
+        self.intruder_tab.shutdown()
         self.session.close()
         super().closeEvent(event)

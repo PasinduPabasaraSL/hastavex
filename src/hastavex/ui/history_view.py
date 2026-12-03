@@ -54,6 +54,8 @@ class HistoryView(QWidget):
 
     send_to_repeater = Signal(object)
     """Emitted with a FlowRecord for each flow the user sends to Repeater."""
+    send_to_intruder = Signal(object)
+    """Emitted with a FlowRecord to seed an Intruder attack."""
 
     def __init__(
         self,
@@ -183,6 +185,10 @@ class HistoryView(QWidget):
         repeater.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         repeater.triggered.connect(self.send_selected_to_repeater)
         table.addAction(repeater)
+        intruder = QAction("Send to Intruder", table, shortcut=QKeySequence("Ctrl+I"))
+        intruder.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        intruder.triggered.connect(self.send_selected_to_intruder)
+        table.addAction(intruder)
         return table
 
     # ------------------------------------------------------------------ filtering
@@ -314,6 +320,8 @@ class HistoryView(QWidget):
 
         repeater = menu.addAction("Send to Repeater", self.send_selected_to_repeater)
         repeater.setShortcut(QKeySequence("Ctrl+R"))
+        intruder = menu.addAction("Send to Intruder", self.send_selected_to_intruder)
+        intruder.setShortcut(QKeySequence("Ctrl+I"))
         comparer_menu = menu.addMenu("Send to Comparer")
         comparer_menu.addAction("Request", lambda: self.send_selected_to_comparer("request"))
         response = comparer_menu.addAction(
@@ -368,6 +376,11 @@ class HistoryView(QWidget):
         for summary in self.selected_summaries():
             if (record := self.session.load(summary.id)) is not None:
                 self.send_to_repeater.emit(record)
+
+    def send_selected_to_intruder(self) -> None:
+        selected = self.selected_summaries()
+        if selected and (record := self.session.load(selected[0].id)) is not None:
+            self.send_to_intruder.emit(record)
 
     def send_selected_to_comparer(self, part: str) -> None:
         for summary in self.selected_summaries():

@@ -45,6 +45,8 @@ class InterceptView(QWidget):
     queue_changed = Signal(int)
     send_to_repeater = Signal(object, object)
     """(FlowRecord, request text or None): the shown message's request, including any edits."""
+    send_to_intruder = Signal(object)
+    """FlowRecord of the shown message, to seed an Intruder attack."""
 
     def __init__(self, controller: InterceptController, parent=None) -> None:
         super().__init__(parent)
@@ -64,6 +66,8 @@ class InterceptView(QWidget):
         self.repeater_button.setToolTip(
             "Copy this request, with your edits, to a new Repeater tab (Ctrl+R)"
         )
+        self.intruder_button = QPushButton("Send to Intruder")
+        self.intruder_button.setToolTip("Copy this request to Intruder (Ctrl+I)")
 
         toolbar = QHBoxLayout()
         for widget in (
@@ -76,6 +80,7 @@ class InterceptView(QWidget):
             toolbar.addWidget(widget)
         toolbar.addStretch(1)
         toolbar.addWidget(self.repeater_button)
+        toolbar.addWidget(self.intruder_button)
 
         self.info_label = QLabel()
         self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -92,10 +97,12 @@ class InterceptView(QWidget):
         self.drop_button.clicked.connect(self.drop_current)
         self.forward_all_button.clicked.connect(self.forward_all)
         self.repeater_button.clicked.connect(self.send_current_to_repeater)
+        self.intruder_button.clicked.connect(self.send_current_to_intruder)
         for keys, slot in (
             ("Ctrl+F", self.forward_current),
             ("Ctrl+D", self.drop_current),
             ("Ctrl+R", self.send_current_to_repeater),
+            ("Ctrl+I", self.send_current_to_intruder),
         ):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -145,6 +152,10 @@ class InterceptView(QWidget):
         message = self._queue[0].message
         text = self.editor.text() if message.phase == "request" else None
         self.send_to_repeater.emit(message.record, text)
+
+    def send_current_to_intruder(self) -> None:
+        if self._queue:
+            self.send_to_intruder.emit(self._queue[0].message.record)
 
     def drop_current(self) -> None:
         if not self._queue:
@@ -222,6 +233,7 @@ class InterceptView(QWidget):
             self.drop_button,
             self.forward_all_button,
             self.repeater_button,
+            self.intruder_button,
         )
         for button in buttons:
             button.setEnabled(has_pending)
