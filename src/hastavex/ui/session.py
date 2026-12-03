@@ -19,6 +19,10 @@ class Session(QObject):
     reset = Signal()
     scope_changed = Signal(object)
     project_changed = Signal()
+    project_opened = Signal()
+    """A different project was loaded (new/open), as opposed to saved under a new name."""
+    persist_requested = Signal()
+    """Write any unsaved UI state now: the project is about to be copied, switched or closed."""
 
     def __init__(self, store: ProjectStore | None = None, parent=None) -> None:
         super().__init__(parent)
@@ -101,10 +105,12 @@ class Session(QObject):
 
     def save_as(self, path: Path) -> None:
         """Copy the project to ``path`` and keep working in the copy (saved automatically)."""
+        self.persist_requested.emit()
         self.store = self.store.save_as(path)
         self.project_changed.emit()
 
     def _switch(self, store: ProjectStore) -> None:
+        self.persist_requested.emit()
         old = self.store
         self.store = store
         old.close()
@@ -112,6 +118,7 @@ class Session(QObject):
         self.project_changed.emit()
         self.scope_changed.emit(self.scope)
         self.reset.emit()
+        self.project_opened.emit()
 
     def import_file(self, kind: str, path: Path) -> int:
         summaries = self.store.import_records(IMPORTERS[kind](path))
@@ -129,6 +136,7 @@ class Session(QObject):
     def close(self) -> None:
         if self.closed:
             return
+        self.persist_requested.emit()
         self.closed = True
         self._commit_timer.stop()
         self.store.close()

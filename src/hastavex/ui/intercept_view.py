@@ -43,6 +43,8 @@ class InterceptView(QWidget):
     requests_toggled = Signal(bool)
     responses_toggled = Signal(bool)
     queue_changed = Signal(int)
+    send_to_repeater = Signal(object, object)
+    """(FlowRecord, request text or None): the shown message's request, including any edits."""
 
     def __init__(self, controller: InterceptController, parent=None) -> None:
         super().__init__(parent)
@@ -58,6 +60,10 @@ class InterceptView(QWidget):
         self.forward_all_button = QPushButton("Forward all")
         self.forward_button.setToolTip("Send this message (Ctrl+F)")
         self.drop_button.setToolTip("Discard this message and close the connection (Ctrl+D)")
+        self.repeater_button = QPushButton("Send to Repeater")
+        self.repeater_button.setToolTip(
+            "Copy this request, with your edits, to a new Repeater tab (Ctrl+R)"
+        )
 
         toolbar = QHBoxLayout()
         for widget in (
@@ -69,6 +75,7 @@ class InterceptView(QWidget):
         ):
             toolbar.addWidget(widget)
         toolbar.addStretch(1)
+        toolbar.addWidget(self.repeater_button)
 
         self.info_label = QLabel()
         self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -84,7 +91,12 @@ class InterceptView(QWidget):
         self.forward_button.clicked.connect(self.forward_current)
         self.drop_button.clicked.connect(self.drop_current)
         self.forward_all_button.clicked.connect(self.forward_all)
-        for keys, slot in (("Ctrl+F", self.forward_current), ("Ctrl+D", self.drop_current)):
+        self.repeater_button.clicked.connect(self.send_current_to_repeater)
+        for keys, slot in (
+            ("Ctrl+F", self.forward_current),
+            ("Ctrl+D", self.drop_current),
+            ("Ctrl+R", self.send_current_to_repeater),
+        ):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(slot)
@@ -126,6 +138,13 @@ class InterceptView(QWidget):
             return
         self._controller.forward(self._queue[0].message.flow_id, edited)
         self._advance()
+
+    def send_current_to_repeater(self) -> None:
+        if not self._queue:
+            return
+        message = self._queue[0].message
+        text = self.editor.text() if message.phase == "request" else None
+        self.send_to_repeater.emit(message.record, text)
 
     def drop_current(self) -> None:
         if not self._queue:
@@ -198,7 +217,13 @@ class InterceptView(QWidget):
 
     def _refresh(self) -> None:
         has_pending = bool(self._queue)
-        for button in (self.forward_button, self.drop_button, self.forward_all_button):
+        buttons = (
+            self.forward_button,
+            self.drop_button,
+            self.forward_all_button,
+            self.repeater_button,
+        )
+        for button in buttons:
             button.setEnabled(has_pending)
         if has_pending:
             self.info_label.setText(

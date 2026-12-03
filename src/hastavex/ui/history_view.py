@@ -1,4 +1,4 @@
-from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer
+from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -50,6 +50,9 @@ _COLUMN_WIDTHS = {
 
 class HistoryView(QWidget):
     """Flow table with request/response panes. Also used (without filter bar) by the site map."""
+
+    send_to_repeater = Signal(object)
+    """Emitted with a FlowRecord for each flow the user sends to Repeater."""
 
     def __init__(
         self,
@@ -175,6 +178,10 @@ class HistoryView(QWidget):
         delete.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         delete.triggered.connect(self.delete_selected)
         table.addAction(delete)
+        repeater = QAction("Send to Repeater", table, shortcut=QKeySequence("Ctrl+R"))
+        repeater.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        repeater.triggered.connect(self.send_selected_to_repeater)
+        table.addAction(repeater)
         return table
 
     # ------------------------------------------------------------------ filtering
@@ -304,6 +311,9 @@ class HistoryView(QWidget):
         ids = [s.id for s in selected]
         menu = QMenu(self)
 
+        repeater = menu.addAction("Send to Repeater", self.send_selected_to_repeater)
+        repeater.setShortcut(QKeySequence("Ctrl+R"))
+        menu.addSeparator()
         highlight_menu = menu.addMenu("Highlight")
         highlight_menu.addAction("None", lambda: self.session.annotate(ids, highlight=None))
         for name in HIGHLIGHT_COLORS:
@@ -346,6 +356,11 @@ class HistoryView(QWidget):
         for summary in selected:
             scope = scope.with_exclude(ScopeRule.for_url(summary.url, include_path=False))
         self.session.set_scope(scope)
+
+    def send_selected_to_repeater(self) -> None:
+        for summary in self.selected_summaries():
+            if (record := self.session.load(summary.id)) is not None:
+                self.send_to_repeater.emit(record)
 
     def copy_urls(self, selected: list[FlowSummary]) -> None:
         QGuiApplication.clipboard().setText("\n".join(s.url for s in selected))

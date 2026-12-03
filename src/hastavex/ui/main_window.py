@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (
 
 from hastavex import APP_NAME, __version__
 from hastavex.core.importexport import ImportFailed
+from hastavex.core.models import FlowRecord
 from hastavex.core.storage import PROJECT_SUFFIX, ProjectError
 from hastavex.ui.history_model import HistoryModel
 from hastavex.ui.proxy_tab import ProxyTab
+from hastavex.ui.repeater_tab import RepeaterTab
 from hastavex.ui.session import Session
 from hastavex.ui.target_tab import TargetTab
 
@@ -57,13 +59,17 @@ class MainWindow(QMainWindow):
         self.history_model = HistoryModel(self.session, self)
         self.target_tab = TargetTab(self.session, self.history_model)
         self.proxy_tab = ProxyTab(self.session, self.history_model)
+        self.repeater_tab = RepeaterTab(self.session)
         self.proxy_status = QLabel("Proxy stopped")
         self.project_label = QLabel()
         self.proxy_tab.status_changed.connect(self.proxy_status.setText)
         self.proxy_tab.attention_requested.connect(self._show_proxy_tab)
         self.session.project_changed.connect(self._update_title)
+        for view in (self.proxy_tab.history_view, self.target_tab.site_map.flows):
+            view.send_to_repeater.connect(self.send_to_repeater)
+        self.proxy_tab.intercept_view.send_to_repeater.connect(self.send_to_repeater)
 
-        built = {"Target": self.target_tab, "Proxy": self.proxy_tab}
+        built = {"Target": self.target_tab, "Proxy": self.proxy_tab, "Repeater": self.repeater_tab}
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         for name in TOOL_TABS:
@@ -217,6 +223,15 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Exported {count} items to {path.name}", 5000)
 
+    # ------------------------------------------------------------------ tools
+
+    def send_to_repeater(self, record: FlowRecord, text: str | None = None) -> None:
+        page = self.repeater_tab.open_record(record, text)
+        name = self.repeater_tab.tabs.tabText(self.repeater_tab.tabs.indexOf(page))
+        self.statusBar().showMessage(
+            f"Sent {record.request.method} {record.request.url} to Repeater tab {name}", 5000
+        )
+
     # ------------------------------------------------------------------ misc
 
     def _show_proxy_tab(self) -> None:
@@ -236,5 +251,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.proxy_tab.shutdown()
+        self.repeater_tab.shutdown()
         self.session.close()
         super().closeEvent(event)
