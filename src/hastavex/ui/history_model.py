@@ -19,6 +19,7 @@ class Column(IntEnum):
     MIME = 6
     TIME = 7
     STARTED = 8
+    FLAGS = 9
 
 
 HEADERS = {
@@ -31,6 +32,7 @@ HEADERS = {
     Column.MIME: "MIME type",
     Column.TIME: "Time (ms)",
     Column.STARTED: "Started",
+    Column.FLAGS: "Flags",
 }
 
 FLOW_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -124,6 +126,8 @@ class HistoryModel(QAbstractTableModel):
                 return "" if duration is None else str(duration)
             case Column.STARTED:
                 return datetime.fromtimestamp(record.timestamp_start).strftime("%H:%M:%S")
+            case Column.FLAGS:
+                return ", ".join(sorted(record.tags))
 
     @staticmethod
     def _sort_key(record: FlowRecord, column: Column):

@@ -1,30 +1,28 @@
+from dataclasses import replace
 from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
-from PySide6.QtCore import QItemSelection, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QSpinBox,
-    QSplitter,
-    QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from hastavex.core.certs import DEFAULT_CONFDIR, ensure_ca
-from hastavex.core.models import FlowRecord
+from hastavex.core.intercept import InterceptedMessage
 from hastavex.core.proxy import ProxyService
-from hastavex.ui.history_model import FLOW_ROLE, Column, HistoryModel
+from hastavex.ui.history_view import HistoryView
+from hastavex.ui.intercept_options import InterceptOptionsView
+from hastavex.ui.intercept_view import InterceptView
 from hastavex.ui.proxy_bridge import QtProxyBridge
-from hastavex.ui.widgets.message_view import MessageView
 
 CA_INSTRUCTIONS = """\
 <p>CA certificate saved to:<br><code>{path}</code></p>
@@ -40,96 +38,48 @@ View Certificates &rarr; Authorities &rarr; Import, then tick
 
 class ProxyTab(QWidget):
     status_changed = Signal(str)
+    attention_requested = Signal()
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8080, parent=None) -> None:
         super().__init__(parent)
         self.confdir: Path = DEFAULT_CONFDIR
         self.bridge = QtProxyBridge(self)
         self.service = ProxyService(self.bridge, host=host, port=port, confdir=self.confdir)
-        self._selected_id: str | None = None
-        self._follow_tail = True
 
-        self.history = HistoryModel(self)
-        self.filtered = QSortFilterProxyModel(self)
-        self.filtered.setSourceModel(self.history)
-        self.filtered.setSortRole(Qt.ItemDataRole.UserRole)
-        self.filtered.setFilterKeyColumn(-1)
-        self.filtered.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-
-        self._build_ui(port)
-        self._connect_signals()
-
-    def _build_ui(self, port: int) -> None:
         self.state_label = QLabel("Proxy stopped")
         self.port_spin = QSpinBox(minimum=1, maximum=65535, value=port, prefix="Port ")
         self.toggle_button = QPushButton("Start")
-        self.clear_button = QPushButton("Clear history")
         self.ca_button = QPushButton("Export CA certificate...")
-        self.filter_edit = QLineEdit(placeholderText="Filter (host, URL, status, MIME...)")
-        self.filter_edit.setClearButtonEnabled(True)
-
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.state_label)
         toolbar.addWidget(self.port_spin)
         toolbar.addWidget(self.toggle_button)
-        toolbar.addSpacing(16)
-        toolbar.addWidget(self.filter_edit, 1)
-        toolbar.addWidget(self.clear_button)
+        toolbar.addStretch(1)
         toolbar.addWidget(self.ca_button)
 
-        self.table = QTableView()
-        self.table.setModel(self.filtered)
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(Column.SEQ, Qt.SortOrder.AscendingOrder)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(22)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(Column.PATH, QHeaderView.ResizeMode.Stretch)
-        for column, width in (
-            (Column.SEQ, 60),
-            (Column.HOST, 260),
-            (Column.METHOD, 70),
-            (Column.STATUS, 60),
-            (Column.LENGTH, 80),
-            (Column.MIME, 140),
-            (Column.TIME, 80),
-            (Column.STARTED, 80),
-        ):
-            self.table.setColumnWidth(column, width)
-
-        self.request_view = MessageView("Request")
-        self.response_view = MessageView("Response")
-        details = QSplitter(Qt.Orientation.Horizontal)
-        details.addWidget(self.request_view)
-        details.addWidget(self.response_view)
-
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.addWidget(self.table)
-        splitter.addWidget(details)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        self.intercept_view = InterceptView(self.service)
+        self.history_view = HistoryView()
+        self.options_view = InterceptOptionsView()
+        self.inner_tabs = QTabWidget()
+        self.inner_tabs.addTab(self.intercept_view, "Intercept")
+        self.inner_tabs.addTab(self.history_view, "HTTP history")
+        self.inner_tabs.addTab(self.options_view, "Options")
+        self.inner_tabs.setCurrentWidget(self.history_view)
 
         layout = QVBoxLayout(self)
         layout.addLayout(toolbar)
-        layout.addWidget(splitter)
+        layout.addWidget(self.inner_tabs)
 
-    def _connect_signals(self) -> None:
         self.bridge.started.connect(self._on_started)
         self.bridge.stopped.connect(self._on_stopped)
-        self.bridge.flow_updated.connect(self._on_flow)
-
+        self.bridge.flow_updated.connect(self.history_view.upsert)
+        self.bridge.intercepted.connect(self._on_intercepted)
         self.toggle_button.clicked.connect(self._toggle_proxy)
-        self.clear_button.clicked.connect(self._clear_history)
         self.ca_button.clicked.connect(self.export_ca_certificate)
-        self.filter_edit.textChanged.connect(self.filtered.setFilterFixedString)
-        self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
-        self.filtered.rowsAboutToBeInserted.connect(self._remember_scroll_position)
-        self.filtered.rowsInserted.connect(self._scroll_if_following)
+        self.intercept_view.requests_toggled.connect(self._on_requests_toggled)
+        self.intercept_view.responses_toggled.connect(self._on_responses_toggled)
+        self.intercept_view.queue_changed.connect(self._on_queue_changed)
+        self.options_view.rules_changed.connect(self._on_rules_changed)
 
     def start_proxy(self) -> None:
         if self.service.is_running:
@@ -143,6 +93,9 @@ class ProxyTab(QWidget):
             return
         self._set_transitioning("Stopping proxy...")
         self.service.stop(timeout=5.0 if wait else 0)
+
+    def shutdown(self) -> None:
+        self.stop_proxy(wait=True)
 
     def _toggle_proxy(self) -> None:
         if self.service.is_running:
@@ -164,6 +117,7 @@ class ProxyTab(QWidget):
         self.status_changed.emit(message)
 
     def _on_stopped(self, error: str) -> None:
+        self.intercept_view.discard_all()
         self.toggle_button.setText("Start")
         self.toggle_button.setEnabled(True)
         self.port_spin.setEnabled(True)
@@ -173,41 +127,35 @@ class ProxyTab(QWidget):
         if error:
             QMessageBox.warning(self, "Proxy error", error)
 
-    def _on_flow(self, record: FlowRecord) -> None:
-        self.history.upsert(record)
-        if record.id == self._selected_id:
-            self._show_record(record)
+    def _update_settings(self, **changes) -> None:
+        self.service.set_intercept_settings(replace(self.service.intercept_settings, **changes))
 
-    def _clear_history(self) -> None:
-        self.history.clear()
-        self._selected_id = None
-        self.request_view.clear()
-        self.response_view.clear()
+    def _on_requests_toggled(self, on: bool) -> None:
+        self._update_settings(requests=on)
+        if not on:
+            self.intercept_view.release_phase("request")
 
-    def _on_selection_changed(self, selected: QItemSelection, _deselected: QItemSelection) -> None:
-        indexes = selected.indexes()
-        if not indexes:
+    def _on_responses_toggled(self, on: bool) -> None:
+        self._update_settings(responses=on)
+        if not on:
+            self.intercept_view.release_phase("response")
+
+    def _on_rules_changed(self, host_regex: str, methods: frozenset, extensions: frozenset) -> None:
+        self._update_settings(host_regex=host_regex, methods=methods, skip_extensions=extensions)
+
+    def _on_intercepted(self, message: InterceptedMessage) -> None:
+        settings = self.service.intercept_settings
+        still_enabled = settings.requests if message.phase == "request" else settings.responses
+        if not still_enabled:
+            self.service.forward(message.flow_id)
             return
-        record = self.filtered.data(indexes[0], FLOW_ROLE)
-        self._selected_id = record.id
-        self._show_record(record)
+        self.intercept_view.add_message(message)
+        self.inner_tabs.setCurrentWidget(self.intercept_view)
+        self.attention_requested.emit()
 
-    def _show_record(self, record: FlowRecord) -> None:
-        self.request_view.set_message(record.request.raw_head(), record.request.content)
-        if record.response is not None:
-            self.response_view.set_message(record.response.raw_head(), record.response.content)
-        elif record.error:
-            self.response_view.set_text(f"[Error] {record.error}")
-        else:
-            self.response_view.set_text("[Waiting for response...]")
-
-    def _remember_scroll_position(self, _parent: QModelIndex, _first: int, _last: int) -> None:
-        bar = self.table.verticalScrollBar()
-        self._follow_tail = bar.value() >= bar.maximum() - 2
-
-    def _scroll_if_following(self, _parent: QModelIndex, _first: int, _last: int) -> None:
-        if self._follow_tail:
-            self.table.scrollToBottom()
+    def _on_queue_changed(self, count: int) -> None:
+        index = self.inner_tabs.indexOf(self.intercept_view)
+        self.inner_tabs.setTabText(index, f"Intercept ({count})" if count else "Intercept")
 
     def export_ca_certificate(self) -> None:
         try:
@@ -234,6 +182,3 @@ class ProxyTab(QWidget):
             QMessageBox.critical(self, "CA certificate", f"Could not save file: {exc}")
             return
         QMessageBox.information(self, "CA certificate", CA_INSTRUCTIONS.format(path=target))
-
-    def shutdown(self) -> None:
-        self.stop_proxy(wait=True)

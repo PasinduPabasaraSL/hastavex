@@ -18,12 +18,12 @@ def render_message(head: bytes, content: bytes) -> str:
 
 
 class MessageView(QWidget):
-    """Read-only, monospaced view of a raw HTTP message."""
+    """Monospaced view of a raw HTTP message, read-only unless ``editable``."""
 
-    def __init__(self, title: str, parent=None) -> None:
+    def __init__(self, title: str, editable: bool = False, parent=None) -> None:
         super().__init__(parent)
         self._title = QLabel(f"<b>{title}</b>")
-        self._editor = QPlainTextEdit(readOnly=True)
+        self._editor = QPlainTextEdit(readOnly=not editable)
         self._editor.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self._editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
 
@@ -34,6 +34,16 @@ class MessageView(QWidget):
 
     def set_message(self, head: bytes, content: bytes) -> None:
         self._editor.setPlainText(render_message(head, content))
+
+    def set_title(self, title: str) -> None:
+        self._title.setText(f"<b>{title}</b>")
+
+    def set_read_only(self, read_only: bool) -> None:
+        self._editor.setReadOnly(read_only)
+
+    @property
+    def editor(self) -> QPlainTextEdit:
+        return self._editor
 
     def set_text(self, text: str) -> None:
         self._editor.setPlainText(text)

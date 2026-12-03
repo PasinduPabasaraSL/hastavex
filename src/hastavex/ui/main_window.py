@@ -41,6 +41,7 @@ class MainWindow(QMainWindow):
         self.proxy_tab = ProxyTab()
         self.proxy_status = QLabel("Proxy stopped")
         self.proxy_tab.status_changed.connect(self.proxy_status.setText)
+        self.proxy_tab.attention_requested.connect(self._show_proxy_tab)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -81,6 +82,9 @@ class MainWindow(QMainWindow):
         about_action = QAction("&About", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
+
+    def _show_proxy_tab(self) -> None:
+        self.tabs.setCurrentWidget(self.proxy_tab)
 
     def _show_about(self) -> None:
         QMessageBox.about(
