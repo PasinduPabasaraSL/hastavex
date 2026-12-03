@@ -1,0 +1,42 @@
+[project]
+name = "hastavex"
+version = "0.1.0"
+description = "Open-source desktop toolkit for web application security testing"
+readme = "README.md"
+authors = [
+    { name = "PasinduPabasaraSL", email = "pabasarapasindu365@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "cryptography>=50.0.2",
+    "httpx>=0.29.0",
+    "mitmproxy>=12.3.1",
+    "pyside6>=6.12.0",
+    "qasync>=0.28.0",
+]
+
+[project.scripts]
+hastavex = "hastavex:main"
+
+[build-system]
+requires = ["uv_build>=0.12.19,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+filterwarnings = ["ignore::DeprecationWarning:ldap3.*"]
