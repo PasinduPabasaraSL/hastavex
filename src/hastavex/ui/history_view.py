@@ -21,6 +21,7 @@ from hastavex.core.intercept import STATIC_EXTENSIONS
 from hastavex.core.models import FlowRecord, FlowSummary
 from hastavex.core.scope import Scope, ScopeRule
 from hastavex.ui.history_model import HIGHLIGHT_COLORS, Column, HistoryFilterProxy, HistoryModel
+from hastavex.ui.hub import hub
 from hastavex.ui.session import Session
 from hastavex.ui.widgets.message_view import MessageView
 
@@ -313,6 +314,12 @@ class HistoryView(QWidget):
 
         repeater = menu.addAction("Send to Repeater", self.send_selected_to_repeater)
         repeater.setShortcut(QKeySequence("Ctrl+R"))
+        comparer_menu = menu.addMenu("Send to Comparer")
+        comparer_menu.addAction("Request", lambda: self.send_selected_to_comparer("request"))
+        response = comparer_menu.addAction(
+            "Response", lambda: self.send_selected_to_comparer("response")
+        )
+        response.setEnabled(any(s.status for s in selected))
         menu.addSeparator()
         highlight_menu = menu.addMenu("Highlight")
         highlight_menu.addAction("None", lambda: self.session.annotate(ids, highlight=None))
@@ -361,6 +368,16 @@ class HistoryView(QWidget):
         for summary in self.selected_summaries():
             if (record := self.session.load(summary.id)) is not None:
                 self.send_to_repeater.emit(record)
+
+    def send_selected_to_comparer(self, part: str) -> None:
+        for summary in self.selected_summaries():
+            record = self.session.load(summary.id)
+            if record is None:
+                continue
+            message = record.request if part == "request" else record.response
+            if message is not None:
+                label = f"#{summary.seq} {part}: {summary.method} {summary.url}"
+                hub().send_to_comparer.emit(label, message.raw_head() + message.content)
 
     def copy_urls(self, selected: list[FlowSummary]) -> None:
         QGuiApplication.clipboard().setText("\n".join(s.url for s in selected))

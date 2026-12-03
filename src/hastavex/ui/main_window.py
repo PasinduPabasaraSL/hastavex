@@ -16,7 +16,10 @@ from hastavex import APP_NAME, __version__
 from hastavex.core.importexport import ImportFailed
 from hastavex.core.models import FlowRecord
 from hastavex.core.storage import PROJECT_SUFFIX, ProjectError
+from hastavex.ui.comparer_tab import ComparerTab
+from hastavex.ui.decoder_tab import DecoderTab
 from hastavex.ui.history_model import HistoryModel
+from hastavex.ui.hub import hub
 from hastavex.ui.proxy_tab import ProxyTab
 from hastavex.ui.repeater_tab import RepeaterTab
 from hastavex.ui.session import Session
@@ -60,6 +63,10 @@ class MainWindow(QMainWindow):
         self.target_tab = TargetTab(self.session, self.history_model)
         self.proxy_tab = ProxyTab(self.session, self.history_model)
         self.repeater_tab = RepeaterTab(self.session)
+        self.decoder_tab = DecoderTab()
+        self.comparer_tab = ComparerTab()
+        hub().send_to_decoder.connect(self.send_to_decoder)
+        hub().send_to_comparer.connect(self.send_to_comparer)
         self.proxy_status = QLabel("Proxy stopped")
         self.project_label = QLabel()
         self.proxy_tab.status_changed.connect(self.proxy_status.setText)
@@ -69,7 +76,13 @@ class MainWindow(QMainWindow):
             view.send_to_repeater.connect(self.send_to_repeater)
         self.proxy_tab.intercept_view.send_to_repeater.connect(self.send_to_repeater)
 
-        built = {"Target": self.target_tab, "Proxy": self.proxy_tab, "Repeater": self.repeater_tab}
+        built = {
+            "Target": self.target_tab,
+            "Proxy": self.proxy_tab,
+            "Repeater": self.repeater_tab,
+            "Decoder": self.decoder_tab,
+            "Comparer": self.comparer_tab,
+        }
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         for name in TOOL_TABS:
@@ -232,6 +245,14 @@ class MainWindow(QMainWindow):
             f"Sent {record.request.method} {record.request.url} to Repeater tab {name}", 5000
         )
 
+    def send_to_decoder(self, data: bytes) -> None:
+        self.decoder_tab.receive(data)
+        self.tabs.setCurrentWidget(self.decoder_tab)
+
+    def send_to_comparer(self, label: str, data: bytes) -> None:
+        item = self.comparer_tab.add_item(label, data)
+        self.statusBar().showMessage(f"Added item #{item.number} to Comparer", 5000)
+
     # ------------------------------------------------------------------ misc
 
     def _show_proxy_tab(self) -> None:
@@ -250,6 +271,9 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        if not self.session.closed:
+            hub().send_to_decoder.disconnect(self.send_to_decoder)
+            hub().send_to_comparer.disconnect(self.send_to_comparer)
         self.proxy_tab.shutdown()
         self.repeater_tab.shutdown()
         self.session.close()
